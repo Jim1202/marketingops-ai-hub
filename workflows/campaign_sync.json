@@ -1,0 +1,99 @@
+{
+  "name": "Campaign Data Sync — Hourly ETL",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "hours", "minutesInterval": 1 }]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Hourly Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:8000/pipeline/run",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [{ "name": "days", "value": "7" }]
+        },
+        "options": { "timeout": 30000 }
+      },
+      "id": "run-pipeline",
+      "name": "Trigger ETL Pipeline",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true },
+          "conditions": [
+            {
+              "id": "status-check",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "success",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ]
+        }
+      },
+      "id": "check-status",
+      "name": "Check Pipeline Status",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://localhost:8000/campaigns/summary",
+        "options": {}
+      },
+      "id": "fetch-summary",
+      "name": "Fetch Campaign Summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 240]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst data = items.map(i => i.json);\nconst totalSpend = data.reduce((s, r) => s + (r.total_spend || 0), 0);\nconst totalRevenue = data.reduce((s, r) => s + (r.total_revenue || 0), 0);\nconst avgRoas = totalRevenue / (totalSpend || 1);\nreturn [{ json: { total_spend: totalSpend.toFixed(2), total_revenue: totalRevenue.toFixed(2), overall_roas: avgRoas.toFixed(2), record_count: data.length, synced_at: new Date().toISOString() } }];"
+      },
+      "id": "compute-kpis",
+      "name": "Compute Aggregate KPIs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 240]
+    },
+    {
+      "parameters": {
+        "errorMessage": "={{ 'ETL pipeline failed: ' + $json.detail }}"
+      },
+      "id": "error-handler",
+      "name": "Pipeline Error",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [900, 400]
+    }
+  ],
+  "connections": {
+    "Hourly Schedule": { "main": [[{ "node": "Trigger ETL Pipeline", "type": "main", "index": 0 }]] },
+    "Trigger ETL Pipeline": { "main": [[{ "node": "Check Pipeline Status", "type": "main", "index": 0 }]] },
+    "Check Pipeline Status": {
+      "main": [
+        [{ "node": "Fetch Campaign Summary", "type": "main", "index": 0 }],
+        [{ "node": "Pipeline Error", "type": "main", "index": 0 }]
+      ]
+    },
+    "Fetch Campaign Summary": { "main": [[{ "node": "Compute Aggregate KPIs", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "staticData": null,
+  "meta": { "templateCredsSetupCompleted": true }
+}

@@ -1,0 +1,98 @@
+{
+  "name": "AI Content Generation & Multi-Market Distribution",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "generate-and-distribute",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Content Request Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 340]
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body;\nconst required = ['product', 'channel', 'market', 'campaign_goal', 'key_benefit'];\nconst missing = required.filter(k => !body[k]);\nif (missing.length) throw new Error('Missing fields: ' + missing.join(', '));\nreturn [{ json: body }];"
+      },
+      "id": "validate-input",
+      "name": "Validate Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 340]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:8000/content/generate",
+        "sendBody": true,
+        "contentType": "json",
+        "body": {
+          "product": "={{ $json.product }}",
+          "channel": "={{ $json.channel }}",
+          "market": "={{ $json.market }}",
+          "campaign_goal": "={{ $json.campaign_goal }}",
+          "key_benefit": "={{ $json.key_benefit }}"
+        },
+        "options": { "timeout": 60000 }
+      },
+      "id": "generate-content",
+      "name": "Generate AI Content",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 340]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:8000/content/localize",
+        "sendBody": true,
+        "contentType": "json",
+        "body": {
+          "source_content": "={{ JSON.stringify($json.content) }}",
+          "source_market": "={{ $('Validate Request').first().json.market }}",
+          "target_markets": ["us", "uk", "de", "es", "sg", "ae"]
+        },
+        "options": { "timeout": 120000 }
+      },
+      "id": "localize-content",
+      "name": "Localize for All Markets",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 340]
+    },
+    {
+      "parameters": {
+        "jsCode": "const localizations = $input.first().json.localizations;\nconst marketAssets = Object.entries(localizations).map(([market, data]) => ({\n  json: {\n    market,\n    language: data.language,\n    content: data.content,\n    ready_for_publish: true,\n    asset_id: `ASSET-${market.toUpperCase()}-${Date.now()}`\n  }\n}));\nreturn marketAssets;"
+      },
+      "id": "prepare-assets",
+      "name": "Prepare Market Assets",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 340]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'distributed', assets: $('Prepare Market Assets').all().map(i => i.json), generated_at: new Date().toISOString() } }}"
+      },
+      "id": "send-response",
+      "name": "Return Distribution Report",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1340, 340]
+    }
+  ],
+  "connections": {
+    "Content Request Webhook": { "main": [[{ "node": "Validate Request", "type": "main", "index": 0 }]] },
+    "Validate Request": { "main": [[{ "node": "Generate AI Content", "type": "main", "index": 0 }]] },
+    "Generate AI Content": { "main": [[{ "node": "Localize for All Markets", "type": "main", "index": 0 }]] },
+    "Localize for All Markets": { "main": [[{ "node": "Prepare Market Assets", "type": "main", "index": 0 }]] },
+    "Prepare Market Assets": { "main": [[{ "node": "Return Distribution Report", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "meta": { "templateCredsSetupCompleted": true }
+}
